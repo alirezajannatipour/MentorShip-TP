@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,7 +10,26 @@ class Settings(BaseSettings):
     database_url: str
     jwt_secret: str
     jwt_algorithm: str = "HS256"
-    jwt_expire_minutes: int = 60 * 24
+    # access token کوتاه‌عمر است؛ کاربر با refresh token (روزها اعتبار دارد) آن را تازه می‌کند
+    jwt_expire_minutes: int = 15
+    refresh_token_expire_days: int = 30
+
+    # محدودیت تلاش ناموفق ورود (در حافظه‌ی هر پروسه؛ برای چند worker بعداً Redis):
+    #   login_fail_limit: حداکثر تلاش ناموفق برای هر (IP، ایمیل یا username) در بازه
+    #   login_ip_fail_limit: حداکثر تلاش ناموفق از یک IP روی همه‌ی حساب‌ها در بازه
+    login_fail_limit: int = 5
+    login_ip_fail_limit: int = 30
+    login_fail_window_seconds: int = 15 * 60
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def jwt_secret_must_be_strong(cls, value: str) -> str:
+        # اگر کلید امضا ضعیف یا همان مقدار نمونه‌ی .env.example باشد، هر کسی می‌تواند توکن جعلی بسازد.
+        if len(value) < 32 or value.lower().startswith("change-me"):
+            raise ValueError(
+                "JWT_SECRET باید یک رشته‌ی تصادفی حداقل ۳۲ کاراکتری باشد (نه مقدار نمونه)"
+            )
+        return value
 
     # اندازه‌ی pool کانکشن (برای هر پروسه‌ی uvicorn):
     #  - min: کانکشن‌هایی که همیشه باز می‌مانند؛ ۱ یعنی در ترافیک کم کانکشن بیکار نگه نمی‌داریم

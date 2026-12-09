@@ -48,3 +48,11 @@ def get_user_with_hash_by_username(
         "SELECT id, password_hash FROM users WHERE lower(username) = lower(%s)",
         (username,),
     ).fetchone()
+
+
+def update_password_hash(
+    conn: psycopg.Connection, user_id: int, password_hash: str
+) -> None:
+    conn.execute(
+        "UPDATE users SET password_hash = %s WHERE id = %s", (password_hash, user_id)
+    )

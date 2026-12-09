@@ -25,4 +25,11 @@ class LoginRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    token: str
+    token: str  # access token (JWT کوتاه‌عمر)؛ نام token برای سازگاری با کلاینت‌های قبلی ماند
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int  # عمر access token به ثانیه
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=20, max_length=200)

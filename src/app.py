@@ -27,17 +27,26 @@ app = FastAPI(
 app.include_router(v1_router, prefix="/v1")
 
 
-def _error_response(status_code: int, code: str, message: str, **extra) -> JSONResponse:
+def _error_response(
+    status_code: int,
+    code: str,
+    message: str,
+    headers: dict[str, str] | None = None,
+    **extra,
+) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content={"error": {"code": code, "message": message, **extra}},
+        headers=headers,
     )
 
 
 @app.exception_handler(AppError)
 async def handle_app_error(_request: Request, exc: AppError):
     extra = {"details": exc.details} if exc.details else {}
-    return _error_response(exc.status_code, exc.code, exc.message, **extra)
+    return _error_response(
+        exc.status_code, exc.code, exc.message, headers=exc.headers, **extra
+    )
 
 
 @app.exception_handler(RequestValidationError)

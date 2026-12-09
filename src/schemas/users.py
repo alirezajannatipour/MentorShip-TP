@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from src.schemas.auth import TokenResponse
+
 
 class UserPublic(BaseModel):
     id: int
@@ -15,6 +17,5 @@ class UserMe(UserPublic):
     created_at: datetime
 
 
-class RegisterResponse(BaseModel):
+class RegisterResponse(TokenResponse):
     user: UserPublic
-    token: str

@@ -49,7 +49,7 @@ def write_tokens(buyers, min_id, max_id, shop_ids) -> None:
                         "user_id": uid,
                         "email": email,
                         "address_id": address_id,
-                        "token": create_access_token(uid),
+                        "token": create_access_token(uid, expires_minutes=24 * 60),
                     }
                     for uid, email, address_id in buyers
                 ],
