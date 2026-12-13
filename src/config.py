@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     login_ip_fail_limit: int = 30
     login_fail_window_seconds: int = 15 * 60
 
+    # کش کوتاه‌مدت شمارش (count) لیست محصولات؛ ۰ یعنی خاموش. فقط داخل همین پروسه است.
+    count_cache_seconds: int = 30
+    count_cache_max_entries: int = 2000
+
     @field_validator("jwt_secret")
     @classmethod
     def jwt_secret_must_be_strong(cls, value: str) -> str:

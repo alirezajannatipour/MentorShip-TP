@@ -2,6 +2,8 @@ from typing import Any
 
 import psycopg
 
+from src.utils.sql import escape_like
+
 Row = dict[str, Any]
 
 # مقدار sort از کاربر فقط کلید این دیکشنری است؛ خود SQL ثابت و امن است.
@@ -13,24 +15,41 @@ _SORT_SQL = {
 }
 
 
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def _build_filters(
-    q: str | None, category_id: int | None, shop_id: int | None
+    q: str | None,
+    category_id: int | None,
+    shop_id: int | None,
+    min_price: int | None,
+    max_price: int | None,
+    min_rating: float | None,
+    city: str | None,
 ) -> tuple[str, list[Any]]:
     conditions = ["p.is_active = TRUE"]
     params: list[Any] = []
     if q:
         conditions.append("p.title ILIKE %s")
-        params.append(f"%{_escape_like(q)}%")
+        params.append(f"%{escape_like(q)}%")
     if category_id is not None:
         conditions.append("p.category_id = %s")
         params.append(category_id)
     if shop_id is not None:
         conditions.append("p.shop_id = %s")
         params.append(shop_id)
+    if min_price is not None:
+        conditions.append("p.price >= %s")
+        params.append(min_price)
+    if max_price is not None:
+        conditions.append("p.price <= %s")
+        params.append(max_price)
+    if min_rating:  # ۰ یعنی «همه»؛ بدون محصول بی‌نظر
+        # rating_count > 0 را عمداً می‌نویسیم تا PostgreSQL بفهمد ایندکس partial امتیاز قابل‌استفاده
+        # است، و ::numeric تا مقدار float باعث cast شدن ستون و کنار رفتن ایندکس نشود.
+        conditions.append("p.rating_count > 0 AND p.rating_avg >= %s::numeric")
+        params.append(min_rating)
+    if city is not None:
+        # بدون denormalize کردن شهر روی محصولات: اندازه‌گیری نشان داد join روی shops کافی است
+        conditions.append("p.shop_id IN (SELECT id FROM shops WHERE city = %s)")
+        params.append(city)
     return " AND ".join(conditions), params
 
 
@@ -72,7 +91,7 @@ def get_product_details(conn: psycopg.Connection, product_id: int) -> Row | None
     return conn.execute(
         """
         SELECT p.id, p.title, p.description, p.price, p.stock, p.sold_count,
-               p.created_at,
+               p.created_at, p.rating_avg::float AS rating_avg, p.rating_count,
                c.id AS category_id, c.name AS category_name,
                s.id AS shop_id, s.name AS shop_name, s.logo_url AS shop_logo_url
         FROM products p
@@ -99,11 +118,17 @@ def get_product_images(conn: psycopg.Connection, product_id: int) -> list[Row]:
 def count_products(
     conn: psycopg.Connection,
     *,
-    q: str | None,
-    category_id: int | None,
-    shop_id: int | None,
+    q: str | None = None,
+    category_id: int | None = None,
+    shop_id: int | None = None,
+    min_price: int | None = None,
+    max_price: int | None = None,
+    min_rating: float | None = None,
+    city: str | None = None,
 ) -> int:
-    where, params = _build_filters(q, category_id, shop_id)
+    where, params = _build_filters(
+        q, category_id, shop_id, min_price, max_price, min_rating, city
+    )
     row = conn.execute(
         f"SELECT count(*) AS total FROM products p WHERE {where}", params
     ).fetchone()
@@ -113,30 +138,64 @@ def count_products(
 def list_products(
     conn: psycopg.Connection,
     *,
-    q: str | None,
-    category_id: int | None,
-    shop_id: int | None,
-    sort: str,
-    limit: int,
-    offset: int,
+    q: str | None = None,
+    category_id: int | None = None,
+    shop_id: int | None = None,
+    min_price: int | None = None,
+    max_price: int | None = None,
+    min_rating: float | None = None,
+    city: str | None = None,
+    sort: str = "-created_at",
+    limit: int = 20,
+    offset: int = 0,
 ) -> list[Row]:
-    where, params = _build_filters(q, category_id, shop_id)
+    where, params = _build_filters(
+        q, category_id, shop_id, min_price, max_price, min_rating, city
+    )
     order_by = _SORT_SQL[sort]
+    # «join دیرهنگام»: اول فقط شناسه‌ی همین صفحه (۲۰ تا) پیدا می‌شود، بعد برای همان ۲۰ ردیف
+    # جزئیات (غرفه، دسته، عکس) خوانده می‌شود. با OFFSET بزرگ، جزئیات برای ردیف‌های ردشده
+    # محاسبه نمی‌شود (قبلاً صفحه‌ی ۵۰۰۰ حدود یک ثانیه طول می‌کشید).
+    if q is None:
+        matched_cte = ""
+        source, page_where = "products p", where
+    else:
+        # جستجو: برنامه‌ریز PostgreSQL تعداد نتیجه‌ی ILIKE '%...%' را حدود ۱٪ جدول فرض می‌کند.
+        # برای عبارت کمیاب (مثلاً ۱۸۹ نتیجه از ۴۷۵ هزار) به‌جای ایندکس جستجو، ایندکس تاریخ را
+        # قدم‌به‌قدم می‌خواند و ده‌ها هزار ردیف را رد می‌کند (۵۵ms گرم، حدود ۳٫۵ ثانیه سرد).
+        # MATERIALIZED یعنی اول با ایندکس trigram نتیجه‌ها پیدا شوند و بعد مرتب شوند؛ هزینه
+        # متناسب با تعداد نتیجه‌هاست، نه اندازه‌ی کل جدول.
+        matched_cte = f"""matched AS MATERIALIZED (
+            SELECT p.id, p.created_at, p.price, p.sold_count
+            FROM products p
+            WHERE {where}
+        ),
+        """
+        source, page_where = "matched p", "TRUE"
     return conn.execute(
         f"""
+        WITH {matched_cte}page AS (
+            SELECT p.id
+            FROM {source}
+            WHERE {page_where}
+            ORDER BY {order_by}
+            LIMIT %s OFFSET %s
+        )
         SELECT p.id, p.title, p.price,
                (p.stock > 0) AS in_stock,
                (SELECT pi.image_url FROM product_images pi
                 WHERE pi.product_id = p.id
                 ORDER BY pi.sort_order, pi.id LIMIT 1) AS main_image_url,
                s.name AS shop_name,
-               c.name AS category_name
-        FROM products p
+               s.city AS shop_city,
+               c.name AS category_name,
+               p.rating_avg::float AS rating_avg,
+               p.rating_count
+        FROM page
+        JOIN products p ON p.id = page.id
         JOIN shops s ON s.id = p.shop_id
         JOIN categories c ON c.id = p.category_id
-        WHERE {where}
         ORDER BY {order_by}
-        LIMIT %s OFFSET %s
         """,
         [*params, limit, offset],
     ).fetchall()

@@ -3,13 +3,19 @@ from typing import Any
 
 import psycopg
 
+from src.config import settings
 from src.connections.postgresql import transaction
 from src.errors import AppError
 from src.repositories import orders as orders_repo
 from src.repositories import products as products_repo
 from src.repositories import shops as shops_repo
 from src.repositories import wallet as wallet_repo
-from src.utils.pagination import build_pagination
+from src.utils.pagination import build_pagination, total_for_page
+from src.utils.ttl_cache import TTLCache
+
+# شمارش نتیجه‌ی «جستجو در سفارش‌ها» برای خریدار یا غرفه‌ی خیلی پرسفارش گران است؛ کوتاه‌مدت کش می‌شود.
+# بدون جستجو (q) کش نداریم و تعداد همیشه دقیق است.
+_search_count_cache = TTLCache(settings.count_cache_seconds, settings.count_cache_max_entries)
 
 # (وضعیت فعلی، وضعیت هدف) ← نقش‌هایی که اجازه‌ی این انتقال را دارند
 _TRANSITIONS: dict[tuple[str, str], set[str]] = {
@@ -38,10 +44,17 @@ def list_buyer_orders(
     status: str | None,
     page: int,
     limit: int,
+    q: str | None = None,
 ) -> dict[str, Any]:
-    total = orders_repo.count_buyer_orders(conn, user["id"], status)
-    items = orders_repo.list_buyer_orders(
-        conn, user["id"], status, limit, (page - 1) * limit
+    offset = (page - 1) * limit
+    items = orders_repo.list_buyer_orders(conn, user["id"], status, limit, offset, q)
+    total = total_for_page(
+        shown=len(items),
+        offset=offset,
+        limit=limit,
+        count=lambda: orders_repo.count_buyer_orders(conn, user["id"], status, q),
+        cache=_search_count_cache if q else None,
+        key=("buyer", user["id"], status, q),
     )
     return {"items": items, "pagination": build_pagination(total, page, limit)}
 
@@ -65,14 +78,23 @@ def list_shop_orders(
     status: str | None,
     page: int,
     limit: int,
+    q: str | None = None,
 ) -> dict[str, Any]:
     shop = shops_repo.get_shop(conn, shop_id)
     if shop is None:
         raise AppError(404, "SHOP_NOT_FOUND", "غرفه پیدا نشد.")
     if shop["owner_id"] != user["id"]:
         raise AppError(403, "NOT_SHOP_OWNER", "شما مالک این غرفه نیستید.")
-    total = orders_repo.count_shop_orders(conn, shop_id, status)
-    orders = orders_repo.list_shop_orders(conn, shop_id, status, limit, (page - 1) * limit)
+    offset = (page - 1) * limit
+    orders = orders_repo.list_shop_orders(conn, shop_id, status, limit, offset, q)
+    total = total_for_page(
+        shown=len(orders),
+        offset=offset,
+        limit=limit,
+        count=lambda: orders_repo.count_shop_orders(conn, shop_id, status, q),
+        cache=_search_count_cache if q else None,
+        key=("shop", shop_id, status, q),
+    )
     grouped = _group_items([o["order_id"] for o in orders], conn)
     for order in orders:
         order["items"] = grouped[order["order_id"]]

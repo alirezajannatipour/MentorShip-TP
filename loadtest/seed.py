@@ -60,11 +60,107 @@ def write_tokens(buyers, min_id, max_id, shop_ids) -> None:
     )
 
 
+def seed_reviews(conn, n: int) -> None:
+    """حداکثر n نظر با امتیاز بیشتر بالا (مثل واقعیت) و بعد جمع و تعداد امتیاز هر محصول."""
+    conn.execute(
+        """
+        WITH b AS (SELECT array_agg(id ORDER BY id) AS ids FROM users WHERE username LIKE 'lt_buyer%%'),
+             pa AS (SELECT array_agg(id ORDER BY id) AS ids FROM products)
+        INSERT INTO reviews (product_id, user_id, rating, comment, created_at)
+        SELECT pa.ids[1 + floor(power(random(), 2) * cardinality(pa.ids))::int],
+               b.ids[1 + floor(random() * cardinality(b.ids))::int],
+               LEAST(5, 1 + floor(power(random(), 0.4) * 5)::int),
+               'نظر تست', now() - random() * interval '700 days'
+        FROM b, pa, generate_series(1, %s) g
+        ON CONFLICT DO NOTHING
+        """,
+        (n,),
+    )
+    conn.execute(
+        """
+        UPDATE products p SET rating_sum = r.s, rating_count = r.c
+        FROM (SELECT product_id, sum(rating) AS s, count(*) AS c FROM reviews GROUP BY product_id) r
+        WHERE r.product_id = p.id
+        """
+    )
+
+
+def seed_orders(conn, n: int) -> None:
+    """n پرداخت (هر کدام یک سفارش، دو آیتم و یک تراکنش purchase).
+
+    توزیع عمداً نامتوازن است (مثل واقعیت): توان ۴ روی خریدار و توان ۳ روی غرفه باعث می‌شود
+    چند خریدار و چند غرفه ده‌ها هزار سفارش داشته باشند و بیشتر آن‌ها چند تا؛ لیست سفارش‌ها
+    فقط با این نوع داده گلوگاه خودش را نشان می‌دهد.
+    """
+    conn.execute(
+        """
+        CREATE TEMP TABLE tmp_orders ON COMMIT DROP AS
+        WITH b AS (SELECT array_agg(id ORDER BY id) AS ids FROM users WHERE username LIKE 'lt_buyer%%'),
+             sh AS (SELECT array_agg(id ORDER BY id) AS ids FROM shops)
+        SELECT g,
+               b.ids[1 + floor(power(random(), 4) * cardinality(b.ids))::int] AS buyer,
+               sh.ids[1 + floor(power(random(), 3) * cardinality(sh.ids))::int] AS shop,
+               (ARRAY['paid','paid','shipping','delivered','delivered','delivered',
+                      'delivered','delivered','delivered','cancelled'])[1 + floor(random() * 10)::int] AS st,
+               now() - random() * interval '730 days' AS ts
+        FROM b, sh, generate_series(1, %s) g
+        """,
+        (n,),
+    )
+    conn.execute(
+        """
+        INSERT INTO checkouts (user_id, total_price, receiver_name, receiver_phone,
+                               province, city, address_detail, postal_code, created_at)
+        SELECT buyer, 100000 + g % 900000, 'گیرنده تست', '09130000000',
+               'تهران', 'تهران', 'خیابان تست', '1234567890', ts
+        FROM tmp_orders ORDER BY g
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO orders (checkout_id, shop_id, total_price, status, created_at)
+        SELECT c.id, t.shop, c.total_price, t.st::order_status, c.created_at
+        FROM tmp_orders t
+        JOIN (SELECT id, total_price, created_at, row_number() OVER (ORDER BY id) AS rn
+              FROM checkouts) c ON c.rn = t.g
+        ORDER BY t.g
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO order_items (order_id, product_id, quantity, price_at_purchase)
+        SELECT o.id,
+               (SELECT min(id) FROM products)
+                 + ((o.id::bigint * 7919 + k * 104729) % (SELECT count(*) FROM products))::int,
+               1 + (o.id % 3), 100000
+        FROM orders o, generate_series(1, 2) k
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO transactions (user_id, amount, type, checkout_id, balance_after, created_at)
+        SELECT user_id, total_price, 'purchase', id, 1000000, created_at FROM checkouts
+        """
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--products", type=int, default=100_000)
     parser.add_argument("--buyers", type=int, default=2_000)
     parser.add_argument("--sellers", type=int, default=50)
+    parser.add_argument(
+        "--reviews",
+        type=int,
+        default=0,
+        help="حداکثر تعداد نظر ساختگی (محصولات کم‌شماره پرنظرترند؛ نظرهای تکراری رد می‌شوند)",
+    )
+    parser.add_argument(
+        "--orders",
+        type=int,
+        default=0,
+        help="تعداد پرداخت و سفارش و تراکنش ساختگی (با توزیع نامتوازن: چند خریدار و غرفه‌ی پرسفارش)",
+    )
     parser.add_argument(
         "--tokens-only",
         action="store_true",
@@ -120,8 +216,10 @@ def main() -> None:
         )
         conn.execute(
             """
-            INSERT INTO shops (owner_id, name, description)
-            SELECT id, 'غرفه تست ' || id, 'غرفه‌ی ساختگی برای تست بار'
+            -- شهر: ۳۰ شهر با توزیع نامتوازن (چند شهر بزرگ، چند شهر کوچک)
+            INSERT INTO shops (owner_id, name, description, city)
+            SELECT id, 'غرفه تست ' || id, 'غرفه‌ی ساختگی برای تست بار',
+                   (ARRAY['تهران','مشهد','اصفهان','شیراز','تبریز','کرج','قم','اهواز','کرمانشاه','ارومیه','رشت','زاهدان','کرمان','همدان','یزد','اردبیل','بندرعباس','اراک','زنجان','سنندج','قزوین','خرم‌آباد','گرگان','ساری','بجنورد','بیرجند','ایلام','شهرکرد','یاسوج','سمنان'])[1 + floor(power(random(), 2) * 30)::int]
             FROM users WHERE username LIKE 'lt_seller%'
             """
         )
@@ -134,14 +232,14 @@ def main() -> None:
                 (shop_id, category_id, title, description, price, stock, sold_count, created_at)
             SELECT sh.ids[1 + g %% cardinality(sh.ids)],
                    1 + g %% 5,
-                   (ARRAY['گوشی','لپتاپ','کفش','کتاب','ساعت','کیف','هدفون','پیراهن','قابلمه','تلویزیون'])[1 + g %% 10]
+                   (ARRAY['گوشی','لپتاپ','کفش','کتاب','ساعت','کیف','هدفون','پیراهن','قابلمه','تلویزیون','عسل'])[1 + g %% 11]
                      || ' ' ||
                    (ARRAY['مدل الف','مدل ب','پرو','مینی','اسپرت','کلاسیک'])[1 + (g / 10) %% 6]
                      || ' ' || g,
                    'توضیحات محصول شماره ' || g,
                    50000 + (g * 37) %% 5000000,
                    1000000,
-                   (g * 7919) %% 500,
+                   ((g::bigint * 7919) %% 500)::int,  -- bigint: با int4 از ۲۷۱ هزار محصول به بالا سرریز می‌شد
                    now() - random() * interval '365 days'
             FROM sh, generate_series(1, %s) g
             """,
@@ -169,13 +267,24 @@ def main() -> None:
             FROM users WHERE username LIKE 'lt_buyer%'
             """
         )
+        if args.orders > 0:
+            seed_orders(conn, args.orders)
+            print("checkouts, orders, order_items, transactions: done")
+        if args.reviews > 0:
+            seed_reviews(conn, args.reviews)
+            print("reviews and product ratings: done")
         conn.commit()
-        conn.execute("ANALYZE")  # آمار جدول‌ها برای planner
 
+    # VACUUM داخل ترنزکشن اجرا نمی‌شود؛ بعد از بارگذاری انبوه لازم است تا index-only scan کار کند
+    with psycopg.connect(settings.database_url, autocommit=True) as vacuum_conn:
+        vacuum_conn.execute("VACUUM (ANALYZE)")
+
+    with psycopg.connect(settings.database_url) as conn:
         buyers, min_id, max_id, shop_ids = load_ids(conn)
     write_tokens(buyers, min_id, max_id, shop_ids)
     print(
-        f"done: {args.products} products, {len(buyers)} buyers, {len(shop_ids)} shops "
+        f"done: {args.products} products, {len(buyers)} buyers, {len(shop_ids)} shops, "
+        f"{args.orders} orders, up to {args.reviews} reviews "
         f"-> {TOKENS_FILE}"
     )
 

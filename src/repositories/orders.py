@@ -2,6 +2,8 @@ from typing import Any
 
 import psycopg
 
+from src.utils.sql import escape_like
+
 Row = dict[str, Any]
 
 _RECEIVER = (
@@ -103,11 +105,21 @@ def _status_filter(status: str | None, params: list[Any]) -> str:
     return " AND o.status = %s::order_status"
 
 
+def _title_search(q: str | None, params: list[Any]) -> str:
+    """فقط سفارش‌هایی که حداقل یک آیتمشان عنوانش شامل q است (مثلاً «عسل»)."""
+    if not q:
+        return ""
+    params.append(f"%{escape_like(q)}%")
+    return """ AND EXISTS (
+            SELECT 1 FROM order_items oi JOIN products p ON p.id = oi.product_id
+            WHERE oi.order_id = o.id AND p.title ILIKE %s)"""
+
+
 def count_buyer_orders(
-    conn: psycopg.Connection, user_id: int, status: str | None
+    conn: psycopg.Connection, user_id: int, status: str | None, q: str | None = None
 ) -> int:
     params: list[Any] = [user_id]
-    extra = _status_filter(status, params)
+    extra = _status_filter(status, params) + _title_search(q, params)
     row = conn.execute(
         f"""
         SELECT count(*) AS total
@@ -120,10 +132,15 @@ def count_buyer_orders(
 
 
 def list_buyer_orders(
-    conn: psycopg.Connection, user_id: int, status: str | None, limit: int, offset: int
+    conn: psycopg.Connection,
+    user_id: int,
+    status: str | None,
+    limit: int,
+    offset: int,
+    q: str | None = None,
 ) -> list[Row]:
     params: list[Any] = [user_id]
-    extra = _status_filter(status, params)
+    extra = _status_filter(status, params) + _title_search(q, params)
     return conn.execute(
         f"""
         SELECT o.id AS order_id, o.checkout_id, o.shop_id, s.name AS shop_name,
@@ -140,10 +157,10 @@ def list_buyer_orders(
 
 
 def count_shop_orders(
-    conn: psycopg.Connection, shop_id: int, status: str | None
+    conn: psycopg.Connection, shop_id: int, status: str | None, q: str | None = None
 ) -> int:
     params: list[Any] = [shop_id]
-    extra = _status_filter(status, params)
+    extra = _status_filter(status, params) + _title_search(q, params)
     row = conn.execute(
         f"SELECT count(*) AS total FROM orders o WHERE o.shop_id = %s{extra}", params
     ).fetchone()
@@ -151,10 +168,15 @@ def count_shop_orders(
 
 
 def list_shop_orders(
-    conn: psycopg.Connection, shop_id: int, status: str | None, limit: int, offset: int
+    conn: psycopg.Connection,
+    shop_id: int,
+    status: str | None,
+    limit: int,
+    offset: int,
+    q: str | None = None,
 ) -> list[Row]:
     params: list[Any] = [shop_id]
-    extra = _status_filter(status, params)
+    extra = _status_filter(status, params) + _title_search(q, params)
     return conn.execute(
         f"""
         SELECT o.id AS order_id, o.status::text AS status, o.total_price, o.created_at,

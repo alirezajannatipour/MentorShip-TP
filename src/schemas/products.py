@@ -36,6 +36,11 @@ class ShopRef(BaseModel):
     logo_url: str | None
 
 
+class RatingSummary(BaseModel):
+    average: float
+    count: int
+
+
 class ProductDetail(BaseModel):
     id: int
     title: str
@@ -47,6 +52,7 @@ class ProductDetail(BaseModel):
     images: list[ProductImage]
     category: CategoryRef
     shop: ShopRef
+    rating_summary: RatingSummary
 
 
 class ProductListItem(BaseModel):
@@ -56,7 +62,10 @@ class ProductListItem(BaseModel):
     in_stock: bool
     main_image_url: str | None
     shop_name: str
+    shop_city: str | None
     category_name: str
+    rating_avg: float
+    rating_count: int
 
 
 class ProductList(BaseModel):

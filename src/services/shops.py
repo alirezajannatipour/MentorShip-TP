@@ -16,6 +16,7 @@ def create_shop(
         name=data.name,
         description=data.description,
         logo_url=data.logo_url,
+        city=data.city,
     )
     conn.commit()
     return shop

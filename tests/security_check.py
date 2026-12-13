@@ -104,7 +104,9 @@ with TestClient(app) as c:
     check("sort='price; DROP TABLE users' rejected", c.get("/v1/products", params={"sort": "price; DROP TABLE users"}).status_code == 422)
     check("category_id='1 OR 1=1' rejected", c.get("/v1/products", params={"category_id": "1 OR 1=1"}).status_code == 422)
     r = c.get("/v1/products", params={"q": "%"})
-    check("LIKE wildcard q=% is escaped (does not match everything)", r.json()["pagination"]["total"] == 0)
+    with psycopg.connect(settings.database_url) as db:  # فقط عنوان‌هایی که خودشان % دارند باید پیدا شوند
+        literal_pct = db.execute("SELECT count(*) FROM products WHERE is_active AND title LIKE %s", ("%\\%%",)).fetchone()[0]
+    check("LIKE wildcard q=% is escaped (matches only titles that really contain %)", r.json()["pagination"]["total"] == literal_pct, f"total={r.json()['pagination']['total']}, titles with a literal %: {literal_pct}")
     check("orders ?status=\"paid' OR '1'='1\" rejected", c.get("/v1/orders", params={"status": "paid' OR '1'='1"}, headers=H(buyer)).status_code == 422)
 
     print("\n== 2. Authorization (can A touch B's things?) ==")

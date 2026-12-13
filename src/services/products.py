@@ -2,12 +2,17 @@ from typing import Any
 
 import psycopg
 
+from src.config import settings
 from src.errors import AppError
 from src.repositories import categories as categories_repo
 from src.repositories import products as products_repo
 from src.repositories import shops as shops_repo
 from src.schemas.products import ProductCreate
-from src.utils.pagination import build_pagination
+from src.utils.pagination import build_pagination, total_for_page
+from src.utils.ttl_cache import TTLCache
+
+# شمارش کل (count) روی صدها هزار ردیف گران است؛ برای فیلتر یکسان چند ثانیه نگه داشته می‌شود
+_count_cache = TTLCache(settings.count_cache_seconds, settings.count_cache_max_entries)
 
 
 def get_product(conn: psycopg.Connection, product_id: int) -> dict[str, Any]:
@@ -30,6 +35,7 @@ def get_product(conn: psycopg.Connection, product_id: int) -> dict[str, Any]:
             "name": row["shop_name"],
             "logo_url": row["shop_logo_url"],
         },
+        "rating_summary": {"average": row["rating_avg"], "count": row["rating_count"]},
     }
 
 
@@ -61,24 +67,39 @@ def create_product(
 def list_products(
     conn: psycopg.Connection,
     *,
-    q: str | None,
-    category_id: int | None,
-    shop_id: int | None,
-    sort: str,
-    page: int,
-    limit: int,
+    q: str | None = None,
+    category_id: int | None = None,
+    shop_id: int | None = None,
+    min_price: int | None = None,
+    max_price: int | None = None,
+    min_rating: float | None = None,
+    city: str | None = None,
+    sort: str = "-created_at",
+    page: int = 1,
+    limit: int = 20,
 ) -> dict[str, Any]:
-    total = products_repo.count_products(
-        conn, q=q, category_id=category_id, shop_id=shop_id
-    )
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise AppError(422, "INVALID_PRICE_RANGE", "min_price نباید از max_price بیشتر باشد.")
+    filters = {
+        "q": q,
+        "category_id": category_id,
+        "shop_id": shop_id,
+        "min_price": min_price,
+        "max_price": max_price,
+        "min_rating": min_rating,
+        "city": city,
+    }
+    offset = (page - 1) * limit
     items = products_repo.list_products(
-        conn,
-        q=q,
-        category_id=category_id,
-        shop_id=shop_id,
-        sort=sort,
+        conn, **filters, sort=sort, limit=limit, offset=offset
+    )
+    total = total_for_page(
+        shown=len(items),
+        offset=offset,
         limit=limit,
-        offset=(page - 1) * limit,
+        count=lambda: products_repo.count_products(conn, **filters),
+        cache=_count_cache,
+        key=tuple(filters.values()),
     )
     return {
         "items": items,

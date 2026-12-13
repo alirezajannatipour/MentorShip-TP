@@ -87,3 +87,24 @@ pip install -r requirements.txt -r requirements-loadtest.txt
 | `02_response_time_percentiles.png` | P50، P95 و P99 در طول زمان. فاصله‌ی P95 و P99 از P50 نشان می‌دهد چند درصد کاربرها تجربه‌ی بدتری دارند. |
 | `03_response_time_per_endpoint.png` | کدام endpointها کندترند. |
 | `04_resource_utilization.png` | CPU (کل ماشین، API و PostgreSQL)، RAM و کانکشن‌های دیتابیس (باز، فعال و `idle in transaction`). |
+
+## حجم داده‌ی بالا و گلوگاه‌یابی
+
+با داده‌ی کم، گلوگاه‌ها دیده نمی‌شوند. برای دیدن واقعی، دیتابیس را با حجم بالا و سفارش پر کنید
+(روی دیتابیس تستی خالی؛ حدود چند دقیقه زمان می‌برد):
+
+```powershell
+uv run python -m src.data.migrate
+uv run python -m loadtest.seed --products 500000 --buyers 2000 --orders 300000
+```
+
+سفارش‌ها عمداً نامتوازن ساخته می‌شوند (چند خریدار و غرفه‌ی خیلی پرسفارش، مثل واقعیت).
+بعد زمان هر endpoint را (بدون Locust و بدون شبکه) اندازه بگیرید:
+
+```powershell
+uv run --with httpx python -m loadtest.endpoint_bench before
+```
+
+نتیجه در `loadtest/results/endpoint_bench_<برچسب>.json` ذخیره می‌شود؛ بعد از هر تغییر با برچسب
+دیگری دوباره اجرا کنید و دو فایل را مقایسه کنید. برای دیدن هزینه‌ی شمارش بدون کش:
+`$env:COUNT_CACHE_SECONDS = "0"` را قبل از اجرا بگذارید.
