@@ -101,6 +101,7 @@ def scenarios(d: dict) -> list[tuple[str, str, dict | None]]:
         ("filter min_rating=4.5 + sort=-sold_count", "/v1/products?min_rating=4.5&sort=-sold_count", None),
         ("filter city (big city)", f"/v1/products?city={d['big_city']}", None),
         ("filter city (small city)", f"/v1/products?city={d['small_city']}", None),
+        ("filter city (city with no shops)", "/v1/products?city=شهر-بدون-غرفه&sort=-created_at", None),
         ("combo: city + price + rating", f"/v1/products?city={d['big_city']}&min_price=1000000&max_price=1250000&min_rating=4", None),
         ("combo: search + price + rating", "/v1/products?q=عسل&min_price=1000000&max_price=3000000&min_rating=3", None),
         ("shop page products + filters", f"/v1/products?shop_id={d['big_shop']}&min_price=500000&sort=-sold_count", None),

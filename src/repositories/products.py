@@ -22,7 +22,7 @@ def _build_filters(
     min_price: int | None,
     max_price: int | None,
     min_rating: float | None,
-    city: str | None,
+    city_shop_ids: list[int] | None,
 ) -> tuple[str, list[Any]]:
     conditions = ["p.is_active = TRUE"]
     params: list[Any] = []
@@ -46,11 +46,22 @@ def _build_filters(
         # است، و ::numeric تا مقدار float باعث cast شدن ستون و کنار رفتن ایندکس نشود.
         conditions.append("p.rating_count > 0 AND p.rating_avg >= %s::numeric")
         params.append(min_rating)
-    if city is not None:
-        # بدون denormalize کردن شهر روی محصولات: اندازه‌گیری نشان داد join روی shops کافی است
-        conditions.append("p.shop_id IN (SELECT id FROM shops WHERE city = %s)")
-        params.append(city)
+    if city_shop_ids is not None:
+        # شهر قبلاً به فهرست شناسه‌ی غرفه‌ها تبدیل شده (بدون denormalize کردن شهر روی محصولات).
+        # با زیرکوئری `IN (SELECT ... WHERE city = ...)` برای شهری که هیچ غرفه‌ای ندارد، PostgreSQL
+        # فرض می‌کند «حدود یک غرفه» هست، ایندکس سراسری تاریخ را از اول تا آخر می‌خواند و هیچ
+        # ردیفی پیدا نمی‌کند (۳۵۰ میلی‌ثانیه برای هر درخواست؛ زیر بار ۹۵٪ زمان پاسخ ۲٫۵ ثانیه شد).
+        conditions.append("p.shop_id = ANY(%s::int[])")
+        params.append(city_shop_ids)
     return " AND ".join(conditions), params
+
+
+def _city_shop_ids(conn: psycopg.Connection, city: str | None) -> list[int] | None:
+    """None یعنی فیلتر شهر نیست؛ فهرست خالی یعنی در آن شهر غرفه‌ای نیست (نتیجه قطعاً خالی است)."""
+    if city is None:
+        return None
+    rows = conn.execute("SELECT id FROM shops WHERE city = %s ORDER BY id", (city,)).fetchall()
+    return [r["id"] for r in rows]
 
 
 def create_product(
@@ -126,8 +137,11 @@ def count_products(
     min_rating: float | None = None,
     city: str | None = None,
 ) -> int:
+    city_shop_ids = _city_shop_ids(conn, city)
+    if city_shop_ids == []:
+        return 0
     where, params = _build_filters(
-        q, category_id, shop_id, min_price, max_price, min_rating, city
+        q, category_id, shop_id, min_price, max_price, min_rating, city_shop_ids
     )
     row = conn.execute(
         f"SELECT count(*) AS total FROM products p WHERE {where}", params
@@ -149,8 +163,11 @@ def list_products(
     limit: int = 20,
     offset: int = 0,
 ) -> list[Row]:
+    city_shop_ids = _city_shop_ids(conn, city)
+    if city_shop_ids == []:
+        return []
     where, params = _build_filters(
-        q, category_id, shop_id, min_price, max_price, min_rating, city
+        q, category_id, shop_id, min_price, max_price, min_rating, city_shop_ids
     )
     order_by = _SORT_SQL[sort]
     # «join دیرهنگام»: اول فقط شناسه‌ی همین صفحه (۲۰ تا) پیدا می‌شود، بعد برای همان ۲۰ ردیف

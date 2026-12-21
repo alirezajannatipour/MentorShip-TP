@@ -108,3 +108,26 @@ uv run --with httpx python -m loadtest.endpoint_bench before
 نتیجه در `loadtest/results/endpoint_bench_<برچسب>.json` ذخیره می‌شود؛ بعد از هر تغییر با برچسب
 دیگری دوباره اجرا کنید و دو فایل را مقایسه کنید. برای دیدن هزینه‌ی شمارش بدون کش:
 `$env:COUNT_CACHE_SECONDS = "0"` را قبل از اجرا بگذارید.
+
+## تست بار با قابلیت‌های جدید (فیلتر، نظرات، جستجوی سفارش)
+
+`locustfile.py` سناریوی اصلی است و دست‌نخورده می‌ماند. `locustfile_filters.py` دو نوع کاربر مجازی
+دیگر اضافه می‌کند که endpointهای جدید را صدا می‌زنند: فیلتر قیمت و امتیاز و شهر، صفحه‌ی غرفه با فیلتر،
+نظرهای محصول و جستجوی «عسل» و چند عبارت دیگر در سفارش‌های خود خریدار. برای اجرای هر دو سناریو با هم،
+هر دو فایل را به `locust` بدهید (باقی مراحل همان است که بالا نوشته شده؛ فقط دیتابیس باید با seed جدید
+ساخته شده باشد تا شهر و نظر و سفارش داشته باشد):
+
+```powershell
+uv run --group loadtest locust -f loadtest/locustfile.py,loadtest/locustfile_filters.py,loadtest/stages.py --host http://127.0.0.1:8000 --headless --csv loadtest/results/run_new/locust --csv-full-history --html loadtest/results/run_new/report.html
+```
+
+پوشه‌ی `loadtest/results/run_new` را قبلاً بسازید. بعد از پایان، جدول هر پله و جدول هر endpoint:
+
+```powershell
+uv run --group loadtest python -m loadtest.stage_summary --dir loadtest/results/run_new
+uv run --group loadtest python -c "import pandas as pd; d = pd.read_csv('loadtest/results/run_new/locust_stats.csv'); print(d[['Name','Request Count','Failure Count','Median Response Time','95%','99%','Requests/s']].to_string(index=False))"
+```
+
+**قبل از هر اجرای تست بار توکن‌ها را تازه کنید:** توکن‌های `tokens.json` فقط ۲۴ ساعت اعتبار دارند و با
+توکن منقضی همه‌ی درخواست‌های خریدار (سبد، سفارش‌ها، کیف پول) خطای ۴۰۱ می‌گیرند. `locustfile_filters.py`
+اگر توکن‌ها منقضی شده باشند، تست را قبل از شروع متوقف می‌کند و دستور لازم را چاپ می‌کند.

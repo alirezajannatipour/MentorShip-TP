@@ -116,6 +116,19 @@ with TestClient(app) as c:
         check("sort=-sold_count with city filter matches SQL", sold == oracle("s.city = %s", ["شهر-" + mk], "p.sold_count DESC, p.id DESC"))
         pg = c.get("/v1/products", params={"q": mk, "limit": 7, "page": 3, "min_price": 200_000, "sort": "price"}).json()
         check("filters + pagination: page 3 of 7", ([x["id"] for x in pg["items"]] == oracle("p.price >= 200000", [], "p.price, p.id")[14:21]) and pg["pagination"]["total"] == len(oracle("p.price >= 200000", [])))
+    # شهری با چند غرفه و شهری بدون غرفه (فیلتر شهر اول شناسه‌ی غرفه‌های آن شهر را پیدا می‌کند)
+    mk2 = "zg" + uuid.uuid4().hex[:8]
+    shop_c = c.post("/v1/shops", json={"name": "C", "city": "شهر-" + mk}, headers=H(seller)).json()
+    with psycopg.connect(settings.database_url) as db:
+        for shop_id, n in ((shop_a["id"], 1), (shop_c["id"], 2), (shop_b["id"], 1)):
+            for i in range(n):
+                db.execute("""INSERT INTO products (shop_id, category_id, title, description, price, stock)
+                              VALUES (%s, %s, %s, 'd', 5000, 1)""", (shop_id, cat, f"{mk2} کالا {shop_id}-{i}"))
+        db.commit()
+    two = c.get("/v1/products", params={"q": mk2, "city": "شهر-" + mk, "limit": 100}).json()
+    check("city with two shops returns the products of both (and not of other cities)", two["pagination"]["total"] == 3 and len(two["items"]) == 3, two["pagination"])
+    none = c.get("/v1/products", params={"q": mk2, "city": "شهر-بدون-غرفه-" + mk, "sort": "-sold_count"}).json()
+    check("city without any shop: empty list, total 0", none["items"] == [] and none["pagination"]["total"] == 0)
     item = c.get("/v1/products", params={**base, "limit": 1}).json()["items"][0]
     check("list item carries rating_avg, rating_count, shop_city", {"rating_avg", "rating_count", "shop_city"} <= item.keys())
 
