@@ -9,6 +9,7 @@ from src.api.endpoints.v1 import (
     orders,
     products,
     shops,
+    stats,
     users,
     wallet,
 )
@@ -25,5 +26,6 @@ for module in (
     wallet,
     checkouts,
     orders,
+    stats,
 ):
     router.include_router(module.router)

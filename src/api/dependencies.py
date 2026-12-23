@@ -76,6 +76,16 @@ def get_current_user(
 CurrentUser = Annotated[dict[str, Any], Depends(get_current_user)]
 
 
+def get_admin_user(user: CurrentUser) -> dict[str, Any]:
+    """ادمین = کاربری که شناسه‌اش در ADMIN_USER_IDS آمده (نقش ادمین در دیتابیس نداریم)."""
+    if user["id"] not in settings.admin_ids:
+        raise AppError(403, "ADMIN_ONLY", "فقط ادمین به این بخش دسترسی دارد.")
+    return user
+
+
+AdminUser = Annotated[dict[str, Any], Depends(get_admin_user)]
+
+
 def get_idempotency_key(
     idempotency_key: Annotated[str | None, Header()] = None,
 ) -> str:

@@ -25,6 +25,20 @@ class Settings(BaseSettings):
     count_cache_seconds: int = 30
     count_cache_max_entries: int = 2000
 
+    # شناسه‌ی کاربران ادمین، جدا با کاما (مثلاً "1,7")؛ خالی یعنی هیچ‌کس
+    admin_user_ids: str = ""
+
+    @property
+    def admin_ids(self) -> set[int]:
+        return {int(x) for x in self.admin_user_ids.split(",") if x.strip()}
+
+    @field_validator("admin_user_ids")
+    @classmethod
+    def admin_user_ids_must_be_numbers(cls, value: str) -> str:
+        if not all(x.strip().isdigit() for x in value.split(",") if x.strip()):
+            raise ValueError("ADMIN_USER_IDS باید شماره‌ی کاربرها باشد، جدا با کاما")
+        return value
+
     @field_validator("jwt_secret")
     @classmethod
     def jwt_secret_must_be_strong(cls, value: str) -> str:

@@ -5,8 +5,10 @@ from fastapi import APIRouter, Query
 from src.api.dependencies import CurrentUser, DbConn
 from src.schemas.orders import OrderStatus, ShopOrderList
 from src.schemas.shops import ShopCreate, ShopOut, ShopPublic
+from src.schemas.stats import ShopStats
 from src.services import orders as orders_service
 from src.services import shops as shops_service
+from src.services import stats as stats_service
 
 router = APIRouter(prefix="/shops", tags=["shops"])
 
@@ -32,3 +34,13 @@ def read_shop_orders(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ):
     return orders_service.list_shop_orders(conn, user, shop_id, status, page, limit, q)
+
+
+@router.get("/{shop_id}/stats", response_model=ShopStats)
+def read_shop_stats(
+    shop_id: int,
+    user: CurrentUser,
+    conn: DbConn,
+    days: Annotated[int | None, Query(ge=1, le=3650)] = None,
+):
+    return stats_service.shop_stats(conn, user, shop_id, days)
