@@ -10,7 +10,7 @@ from src.repositories import orders as orders_repo
 from src.repositories import products as products_repo
 from src.repositories import wallet as wallet_repo
 from src.schemas.checkouts import CheckoutCreate
-from src.services import idempotency
+from src.services import idempotency, stats_cache
 
 
 def create_checkout(
@@ -19,7 +19,7 @@ def create_checkout(
     idempotency_key: str,
     data: CheckoutCreate,
 ) -> tuple[int, dict[str, Any]]:
-    return idempotency.run_idempotent(
+    status, body = idempotency.run_idempotent(
         conn,
         user_id=user["id"],
         key=idempotency_key,
@@ -27,6 +27,9 @@ def create_checkout(
         payload=data.model_dump(mode="json"),
         handler=lambda: _place_order(conn, user["id"], data),
     )
+    # اینجا ترنزکشن commit شده است
+    stats_cache.invalidate_shops([o["shop_id"] for o in body["orders"]])
+    return status, body
 
 
 def _place_order(

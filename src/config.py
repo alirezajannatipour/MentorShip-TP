@@ -1,4 +1,6 @@
-from pydantic import field_validator
+from typing import Literal
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +26,11 @@ class Settings(BaseSettings):
     # کش کوتاه‌مدت شمارش (count) لیست محصولات؛ ۰ یعنی خاموش. فقط داخل همین پروسه است.
     count_cache_seconds: int = 30
     count_cache_max_entries: int = 2000
+
+    # کش آمار در Redis: off (خاموش) | ttl | ttl_invalidate
+    cache_mode: Literal["off", "ttl", "ttl_invalidate"] = "off"
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    stats_cache_ttl_seconds: int = Field(default=60, ge=1)
 
     # شناسه‌ی کاربران ادمین، جدا با کاما (مثلاً "1,7")؛ خالی یعنی هیچ‌کس
     admin_user_ids: str = ""

@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Response
 
 from src.api.dependencies import CurrentUser, DbConn
 from src.schemas.orders import OrderStatus, ShopOrderList
@@ -41,6 +41,8 @@ def read_shop_stats(
     shop_id: int,
     user: CurrentUser,
     conn: DbConn,
+    response: Response,
     days: Annotated[int | None, Query(ge=1, le=3650)] = None,
 ):
-    return stats_service.shop_stats(conn, user, shop_id, days)
+    value, response.headers["X-Cache"] = stats_service.shop_stats(conn, user, shop_id, days)
+    return value

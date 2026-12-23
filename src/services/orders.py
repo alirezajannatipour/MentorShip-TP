@@ -10,6 +10,7 @@ from src.repositories import orders as orders_repo
 from src.repositories import products as products_repo
 from src.repositories import shops as shops_repo
 from src.repositories import wallet as wallet_repo
+from src.services import stats_cache
 from src.utils.pagination import build_pagination, total_for_page
 from src.utils.ttl_cache import TTLCache
 
@@ -133,6 +134,7 @@ def change_status(
         elif target == "cancelled":
             _refund_buyer(conn, order)
         orders_repo.set_order_status(conn, order_id, target)
+    stats_cache.invalidate_shops([order["shop_id"]])  # بعد از commit
     return get_order(conn, user, order_id)
 
 

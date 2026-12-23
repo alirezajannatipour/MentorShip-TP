@@ -1,5 +1,5 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 
 import anyio
 import psycopg
@@ -7,6 +7,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from src.config import settings
+from src.errors import AppError
 
 # هر ردیف به‌صورت dict برمی‌گردد. pool در lifespan برنامه باز و بسته می‌شود.
 pool = ConnectionPool(
@@ -50,3 +51,44 @@ def transaction(conn: psycopg.Connection) -> Iterator[None]:
     except BaseException:
         conn.rollback()
         raise
+
+
+def _release(conn: psycopg.Connection, failed: bool) -> None:
+    try:
+        if failed:
+            conn.rollback()
+        else:
+            conn.commit()
+    finally:
+        pool.putconn(conn)
+
+
+@asynccontextmanager
+async def db_connection() -> AsyncIterator[psycopg.Connection]:
+    """یک کانکشن به‌ازای هر درخواست.
+
+    ابتدا یک «جای خالی» می‌گیرد (حداکثر به اندازه‌ی pool)؛ اگر نبود، بدون اشغال thread در صف
+    async منتظر می‌ماند و بعد از db_acquire_timeout ثانیه 503 می‌دهد. بعدش کانکشن
+    گرفتن و برگرداندن در threadهای جدا انجام می‌شود تا event loop قفل نشود.
+    """
+    slots = get_slots()
+    try:
+        with anyio.fail_after(settings.db_acquire_timeout):
+            await slots.acquire()
+    except TimeoutError:
+        raise AppError(
+            503, "SERVICE_BUSY", "سرور شلوغ است؛ کمی بعد دوباره تلاش کنید."
+        ) from None
+    try:
+        conn = await anyio.to_thread.run_sync(pool.getconn)
+        failed = False
+        try:
+            yield conn
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(_release, conn, failed)
+    finally:
+        slots.release()
