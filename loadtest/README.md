@@ -131,3 +131,14 @@ uv run --group loadtest python -c "import pandas as pd; d = pd.read_csv('loadtes
 **قبل از هر اجرای تست بار توکن‌ها را تازه کنید:** توکن‌های `tokens.json` فقط ۲۴ ساعت اعتبار دارند و با
 توکن منقضی همه‌ی درخواست‌های خریدار (سبد، سفارش‌ها، کیف پول) خطای ۴۰۱ می‌گیرند. `locustfile_filters.py`
 اگر توکن‌ها منقضی شده باشند، تست را قبل از شروع متوقف می‌کند و دستور لازم را چاپ می‌کند.
+
+## تست بار آمار و کش
+
+`locustfile_stats.py` چهار endpoint آمار را صدا می‌زند و دو کاربر هم خرید واقعی انجام می‌دهند. توکن‌ها را خودش
+می‌سازد. سرور و Locust باید `DATABASE_URL` (دیتابیس پرشده)، `JWT_SECRET` و `ADMIN_USER_IDS` یکسان داشته باشند.
+حالت کش با `$env:CACHE_MODE` در پنجره‌ی سرور تعیین می‌شود و قبل از هر اجرا `redis-cli flushdb` زده می‌شود.
+
+```powershell
+New-Item -ItemType Directory -Force loadtest\results\cache\ttl | Out-Null
+uv run --group loadtest locust -f loadtest/locustfile_stats.py --host http://127.0.0.1:8000 --headless -u 22 -r 5 -t 3m --only-summary --csv loadtest/results/cache/ttl/locust --csv-full-history --html loadtest/results/cache/ttl/report.html
+```
